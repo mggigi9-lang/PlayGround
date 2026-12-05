@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no" />
+  <title>Rift Runner</title>
+  <style>
+    :root { --ink:#dceaf4; --cyan:#63e6ff; --pink:#ff6ba8; --gold:#ffd86a; }
+    * { box-sizing:border-box; }
+    html,body { width:100%; height:100%; margin:0; overflow:hidden; background:#07111d; }
+    body { font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); }
+    canvas { position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+    .hud { position:absolute; inset:0; pointer-events:none; padding:env(safe-area-inset-top) 22px env(safe-area-inset-bottom); }
+    .top { display:flex; justify-content:space-between; align-items:flex-start; padding-top:18px; }
+    .brand { font-weight:900; letter-spacing:.18em; font-size:12px; text-transform:uppercase; color:#93aabd; }
+    .brand b { color:var(--cyan); }
+    .score-wrap { text-align:right; }
+    .score { font-size:31px; font-weight:900; line-height:1; font-variant-numeric:tabular-nums; text-shadow:0 0 18px #63e6ff55; }
+    .label { margin-top:5px; font-size:9px; font-weight:800; letter-spacing:.22em; color:#71899b; }
+    .bottom { position:absolute; left:22px; right:22px; bottom:20px; display:flex; justify-content:space-between; align-items:flex-end; }
+    .energy { width:min(220px,38vw); }
+    .energy-row { display:flex; justify-content:space-between; font-size:9px; font-weight:900; letter-spacing:.16em; color:#71899b; margin-bottom:7px; }
+    .bar { height:5px; background:#182938; border-radius:9px; overflow:hidden; }
+    .bar i { display:block; height:100%; width:100%; background:linear-gradient(90deg,var(--cyan),#adfff3); box-shadow:0 0 10px var(--cyan); }
+    .combo { text-align:right; opacity:0; transform:translateY(4px); transition:.2s; }
+    .combo.show { opacity:1; transform:none; }
+    .combo strong { display:block; color:var(--gold); font-size:25px; }
+    .combo span { font-size:9px; letter-spacing:.18em; color:#8aa0af; }
+    .overlay { position:absolute; inset:0; display:grid; place-items:center; background:radial-gradient(circle at 50% 54%,#10263a66,#06101aaa 70%); transition:.35s; }
+    .overlay.hidden { opacity:0; pointer-events:none; }
+    .panel { text-align:center; width:min(520px,86vw); }
+    .eyebrow { color:var(--cyan); font-size:11px; font-weight:900; letter-spacing:.34em; text-transform:uppercase; }
+    h1 { margin:12px 0 8px; font-size:clamp(44px,9vw,82px); line-height:.86; letter-spacing:-.06em; text-transform:uppercase; text-shadow:0 10px 40px #000; }
+    h1 em { display:block; color:transparent; -webkit-text-stroke:1.5px #a7bdd0; font-style:normal; }
+    .desc { max-width:390px; margin:18px auto 24px; color:#91a8ba; line-height:1.6; font-size:14px; }
+    button { pointer-events:auto; border:1px solid #74ddec88; border-radius:3px; background:linear-gradient(135deg,#17364a,#102333); color:white; min-width:180px; height:52px; font-weight:900; letter-spacing:.16em; text-transform:uppercase; cursor:pointer; box-shadow:0 12px 30px #0007,inset 0 0 18px #63e6ff12; }
+    button:hover { background:linear-gradient(135deg,#1d4b62,#153447); }
+    .controls { margin-top:16px; font-size:9px; letter-spacing:.12em; color:#657c8e; }
+    .flash { position:absolute; inset:0; opacity:0; background:white; pointer-events:none; }
+    @media (max-width:600px) { .hud{padding-left:14px;padding-right:14px}.top{padding-top:12px}.bottom{left:14px;right:14px;bottom:12px}.brand{font-size:9px}.score{font-size:24px}.controls{display:none} }
+  </style>
+</head>
+<body>
+  <canvas id="game"></canvas>
+  <div class="hud">
+    <div class="top">
+      <div class="brand"><b>RIFT</b> / RUNNER</div>
+      <div class="score-wrap"><div class="score" id="score">00000</div><div class="label">DISTANCE</div></div>
+    </div>
+    <div class="bottom">
+      <div class="energy"><div class="energy-row"><span>PHASE</span><span id="phasePct">100%</span></div><div class="bar"><i id="energyBar"></i></div></div>
+      <div class="combo" id="combo"><strong id="comboNum">×2</strong><span>NEAR MISS</span></div>
+    </div>
+  </div>
+  <div class="overlay" id="overlay">
+    <div class="panel">
+      <div class="eyebrow" id="eyebrow">VOID SECTOR 07</div>
+      <h1 id="title">RIFT <em>RUNNER</em></h1>
+      <p class="desc" id="desc">Dodge the debris. Graze hazards for combo points. Hold to phase through one impact.</p>
+      <button id="start">Initialize run</button>
+      <div class="controls">MOVE — WASD / ARROWS / POINTER &nbsp;•&nbsp; PHASE — SPACE / HOLD</div>
+    </div>
+  </div>
+  <div class="flash" id="flash"></div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const overlay=document.getElementById('overlay'),startBtn=document.getElementById('start');
+const scoreEl=document.getElementById('score'),energyBar=document.getElementById('energyBar'),phasePct=document.getElementById('phasePct');
+const comboEl=document.getElementById('combo'),comboNum=document.getElementById('comboNum'),flash=document.getElementById('flash');
+let w,h,dpr,playing=false,last=0,time=0,score=0,energy=100,combo=0,shake=0;
+let player={x:0,y:0,r:11,vx:0,vy:0,phase:false,inv:0};
+let obstacles=[],stars=[],particles=[];
+const keys={};
+function resize(){dpr=Math.min(devicePixelRatio||1,2);w=innerWidth;h=innerHeight;canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);if(!player.x){player.x=w*.5;player.y=h*.72}stars=Array.from({length:140},()=>({x:Math.random()*w,y:Math.random()*h,z:Math.random(),a:Math.random()}));}
+addEventListener('resize',resize);resize();
+function rand(a,b){return a+Math.random*(b-a)}
+function start(){player.x=w*.5;player.y=h*.72;player.vx=player.vy=0;obstacles=[];particles=[];score=0;combo=0;energy=100;time=0;shake=0;playing=true;overlay.classList.add('hidden');last=performance.now();}
+startBtn.onclick=start;
+addEventListener('keydown',e=>{keys[e.key.toLower]=true;if([' ','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.key))e.prevent();if(e.key===' '&&!playing)start();});
+addEventListener('keyup',e=>keys[e.key.toLower]=false);
+let pointer=false,px=0,py=0;
+canvas.addEventListener('pointerdown',e=>{pointer=true;px=e.clientX;py=e.clientY;if(!playing)start();});
+addEventListener('pointermove',e=>{if(pointer){px=e.clientX;py=e.clientY}});addEventListener('pointerup',()=>pointer=false);
+function burst(x,y,c,n=12){for(let i=0;i<n;i++){let a=Math.random()*Math.PI*2,s=rand(30,180);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.7),max:.7,c,r:rand(1,3)})}}
+function spawn(){let side=Math.random()<.5;let y=-40;let kind=Math.random();if(kind<.55){let r=rand(17,38);obstacles.push({x:rand(r,w-r),y,r,vy:rand(170,290)+Math.min(score*.7,220),type:'rock',rot:rand(0,6),vr:rand(-1.4,1.4),near:false,points:side?rand(0,1):0})}else if(kind<.78){let r=rand(13,20),x=rand(r,w-r);obstacles.push({x,y,r,vy:rand(230,330)+Math.min(score*.7,220),type:'shard',rot:rand(0,6),vr:rand(-2,2),near:false})}else{let r=rand(16,24),x=rand(r,w-r);obstacles.push({x,y,r,vy:rand(180,280)+Math.min(score*.7,220),type:'mine',rot:0,vr:rand(-1,1),near:false,pulse:0})}}
+function collide(a,b){let dx=a.x-b.x,dy=a.y-b.y;let dist=Math.hypot(dx,dy),sum=a.r+b.r;return {hit:dist<sum,near:dist<sum+18&&dist>=sum};}
+function end(){playing=false;shake=16;burst(player.x,player.y,'#ff6ba8',30);document.getElementById('eyebrow').textContent='SIGNAL LOST';document.getElementById('title').innerHTML='RUN <em>FAILED</em>';document.getElementById('desc').textContent=`Distance ${Math.floor(score).toString().padStart(5,'0')} — best line awaits another run.`;startBtn.textContent='Run again';overlay.classList.remove('hidden');}
+function update(dt){time+=dt;score+=dt*30*(1+combo*.04);let left=(keys.arrowleft||keys.a),right=(keys.arrowright||keys.d),up=(keys.arrowup||keys.w),down=(keys.arrowdown||keys.s);
+ if(pointer){let dx=px-player.x,dy=py-player.y;player.vx+=dx*8*dt;player.vy+=dy*8*dt}else{player.vx+=((right?1:0)-(left?1:0))*850*dt;player.vy+=((down?1:0)-(up?1:0))*850*dt}
+ player.vx*=Math.pow(.0009,dt);player.vy*=Math.pow(.0009,dt);player.x+=player.vx*dt;player.y+=player.vy*dt;
+ player.x=Math.max(18,Math.min(w-18,player.x));player.y=Math.max(h*.24,Math.min(h-34,player.y));
+ let wants=(keys[' ']||keys.shift||pointer&&py<player.y-5)&&energy>2;player.phase=wants;player.inv=Math.max(0,player.inv-dt);
+ if(wants)energy-=32*dt;else energy=Math.min(100,energy+13*dt);
+ if(player.phase){burst(player.x-rand(-8,8),player.y+rand(-5,12),'#63e6ff',1)}
+ let spawnRate=Math.max(.22,.68-time*.008);if(!update.next||time>update.next){spawn();update.next=time+spawnRate*rand(.7,1.15)}
+ for(let i=obstacles.length-1;i>=0;i--){let o=obstacles[i];o.y+=o.vy*dt;o.rot+=(o.vr||0)*dt;if(o.pulse!==undefined)o.pulse+=dt*5;if(o.y>h+60){obstacles.splice(i,1);continue}let c=collide(player,o);if(c.hit){if(player.phase){burst(o.x,o.y,'#63e6ff',16);obstacles.splice(i,1);combo++;energy=Math.max(energy,55);score+=75}else if(player.inv<=0){end();return}}else if(c.near&&!o.near&&!player.phase){o.near=true;combo=Math.min(combo+1,9);score+=50+combo*20;burst((player.x+o.x)/2,(player.y+o.y)/2,'#ffd86a',8)}}
+ for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.99;p.vy*=.99;if(p.life<=0)particles.splice(i,1)}
+ if(combo>0&&!playing)combo=0;
+ shake*=.88;scoreEl.textContent=Math.floor(score).toString().padStart(5,'0');energyBar.style.width=energy+'%';phasePct.textContent=Math.ceil(energy)+'%';comboNum.textContent='×'+Math.max(1,combo);comboEl.classList.toggle('show',combo>1);
+}
+function draw(){ctx.save();ctx.clearRect(0,0,w,h);if(shake>1)ctx.translate(rand(-shake,shake),rand(-shake,shake));
+ let bg=ctx.createLinearGradient(0,0,0,h);bg.addColorStop(0,'#091520');bg.addColorStop(.55,'#0b1824');bg.addColorStop(1,'#07101a');ctx.fillStyle=bg;ctx.fillRect(-30,-30,w+60,h+60);
+ ctx.save();ctx.globalAlpha=.8;for(let s of stars){s.y+=(12+s.z*55)*timeToDt;if(s.y>h){s.y=-5;s.x=Math.random()*w}s.a+=.01;ctx.globalAlpha=.15+s.a%1*.55;ctx.fillStyle=s.z>.7?'#a9cce0':'#557087';ctx.fillRect(s.x,s.y,s.z*1.5+.4,s.z*1.5+.4)}ctx.restore();
+ ctx.strokeStyle='#1a3342';ctx.lineWidth=1;ctx.globalAlpha=.35;for(let i=-2;i<5;i++){let x=w*.5+(i-w/800)*w*.18;ctx.beginPath();ctx.moveTo(w*.5,h*.55);ctx.lineTo(x,h+30);ctx.stroke()}for(let y=h*.58;y<h;y+=55){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}ctx.globalAlpha=1;
+ for(let o of obstacles){ctx.save();ctx.translate(o.x,o.y);ctx.rotate(o.rot);if(o.type==='rock'){ctx.fillStyle='#1c2b36';ctx.strokeStyle='#66808f';ctx.lineWidth=2;ctx.beginPath();for(let i=0;i<8;i++){let a=i*Math.PI/4,r=o.r*(.78+((i*7)%3)*.11);let x=Math.cos(a)*r,y=Math.sin(a)*r;i?ctx.lineTo(x,y):ctx.moveTo(x,y)}ctx.closePath();ctx.fill();ctx.stroke()}else if(o.type==='shard'){ctx.fillStyle='#3b1f32';ctx.strokeStyle='#ff72aa';ctx.shadowColor='#ff4d99';ctx.shadowBlur=12;ctx.beginPath();ctx.moveTo(0,-o.r*1.45);ctx.lineTo(o.r*.65,o.r);ctx.lineTo(-o.r*.65,o.r);ctx.closePath();ctx.fill();ctx.stroke()}else{ctx.strokeStyle='#ffb86b';ctx.fillStyle='#202a32';ctx.shadowColor='#ff9d57';ctx.shadowBlur=10;ctx.beginPath();ctx.arc(0,0,o.r,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.beginPath();ctx.arc(0,0,o.r*.45+Math.sin(o.pulse)*2,0,Math.PI*2);ctx.stroke()}ctx.restore()}
+ for(let p of particles){ctx.globalAlpha=Math.max(0,p.life/p.max);ctx.fillStyle=p.c;ctx.shadowColor=p.c;ctx.shadowBlur=8;ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill()}ctx.globalAlpha=1;ctx.shadowBlur=0;
+ ctx.save();ctx.translate(player.x,player.y);let ph=player.phase;ctx.rotate(Math.atan2(player.vy,player.vx)+Math.PI/2);ctx.shadowColor=ph?'#63e6ff':'#82bad3';ctx.shadowBlur=ph?24:10;ctx.fillStyle=ph?'#baffff':'#d8eff7';ctx.strokeStyle=ph?'#63e6ff':'#78a8bf';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(12,11);ctx.lineTo(0,7);ctx.lineTo(-12,11);ctx.closePath();ctx.fill();ctx.stroke();ctx.fillStyle=ph?'#fff':'#ffd86a';ctx.beginPath();ctx.moveTo(-5,10);ctx.lineTo(0,22+Math.random()*8);ctx.lineTo(5,10);ctx.fill();ctx.restore();
+ ctx.restore();
+}
+let timeToDt=.016;
+function loop(now){timeToDt=Math.min(.032,(now-last)/1000||.016);last=now;if(playing)update(timeToDt);draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+</script>
+</body>
+</html>
